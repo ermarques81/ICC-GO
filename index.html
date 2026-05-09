@@ -95,6 +95,9 @@
                 <button id="btn-dashboard-alta" onclick="showScreen('otimizacao-alta')" class="main-button w-full bg-teal-500 hover:bg-teal-600 text-white p-4 rounded-lg shadow-md flex items-center justify-center text-lg font-semibold tracking-wide" disabled title="Checklist para o momento da alta hospitalar.">
                     <span class="text-2xl mr-4">⭐</span> CHECKLIST DE ALTA
                 </button>
+                <button id="btn-dashboard-exportar" onclick="exportarNotaMarkdown()" class="main-button w-full bg-blue-600 hover:bg-blue-700 text-white p-4 rounded-lg shadow-md flex items-center justify-center text-lg font-semibold tracking-wide" title="Baixa a nota clínica em Markdown (.md) para arrastar ao seu vault do Obsidian.">
+                    <span class="text-2xl mr-4">📥</span> EXPORTAR PARA OBSIDIAN (.md)
+                </button>
                  <button onclick="showScreen('referencias')" class="main-button w-full bg-gray-700 hover:bg-gray-800 text-white p-4 rounded-lg shadow-md flex items-center justify-center text-lg font-semibold tracking-wide">
                     <span class="text-2xl mr-4">📚</span> REFERÊNCIAS
                 </button>
@@ -664,6 +667,7 @@
                         <span>Inibidor de SGLT2 (iSGLT2)</span>
                     </div>
                 </div>
+                <button onclick="exportarNotaMarkdown()" class="mt-8 w-full bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-lg font-bold">📥 EXPORTAR NOTA PARA OBSIDIAN (.md)</button>
             </main>
         </div>
 
@@ -1551,7 +1555,208 @@
             resultadoDiv.classList.remove('hidden', 'bg-red-100', 'text-red-800');
             resultadoDiv.classList.add('bg-green-100', 'text-green-800');
         }
-        
+
+        // --- Exportação para Obsidian (.md) ---
+        function exportarNotaMarkdown() {
+            const fmt = (v, suffix = '') => (v === null || v === undefined || v === '' ? '—' : `${v}${suffix}`);
+            const checkbox = (b) => b ? '- [x]' : '- [ ]';
+            const pad = n => String(n).padStart(2, '0');
+
+            const now = new Date();
+            const dataISO = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+            const horaISO = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+            const fileTimestamp = `${dataISO}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+
+            const profileMap = {
+                'A': 'A — Quente e Seco',
+                'B': 'B — Quente e Úmido',
+                'C': 'C — Frio e Úmido',
+                'L': 'L — Frio e Seco'
+            };
+            const neuroMap = {
+                'alerta': 'Alerta',
+                'confuso': 'Confuso/Sonolento',
+                'naoResponsivo': 'Não Responsivo'
+            };
+
+            const checklist = patientState.checklist || {};
+
+            const getResultText = (id) => {
+                const el = document.getElementById(id);
+                if (!el || el.classList.contains('hidden')) return null;
+                const txt = el.innerText.trim();
+                return txt ? txt.replace(/\s*\n+\s*/g, ' / ') : null;
+            };
+
+            const getChecklistItems = (parentSelector) => {
+                const parent = document.querySelector(parentSelector);
+                if (!parent) return [];
+                return Array.from(parent.querySelectorAll('.checklist-item')).map(item => ({
+                    checked: item.classList.contains('checked'),
+                    text: (item.querySelector('span')?.textContent || item.textContent).trim()
+                }));
+            };
+
+            const lines = [];
+            lines.push('---');
+            lines.push(`data: ${dataISO}`);
+            lines.push(`hora: ${horaISO}`);
+            lines.push('tags:');
+            lines.push('  - cardiologia');
+            lines.push('  - icc');
+            lines.push('  - ica');
+            lines.push('  - cardioassist');
+            if (determinedProfile) lines.push(`perfil-stevenson: "${profileMap[determinedProfile] || determinedProfile}"`);
+            if (patientState.riscoGWTG) lines.push(`risco-gwtg: ${patientState.riscoGWTG}`);
+            if (patientState.destinoFinal) lines.push(`destino: ${patientState.destinoFinal}`);
+            lines.push('---');
+            lines.push('');
+            lines.push('# Nota de Suporte à Decisão — ICA');
+            lines.push(`*Gerada por CardioAssist em ${dataISO} ${horaISO}*`);
+            lines.push('');
+
+            lines.push('## Sinais Vitais');
+            lines.push(`- **FC:** ${fmt(patientState.fc, ' bpm')}`);
+            lines.push(`- **PAS:** ${fmt(patientState.pas, ' mmHg')}`);
+            lines.push(`- **PAM:** ${fmt(patientState.pam, ' mmHg')}`);
+            lines.push(`- **FR:** ${fmt(patientState.fr, ' irpm')}`);
+            lines.push(`- **SpO₂:** ${fmt(patientState.spo2, '%')}`);
+            lines.push(`- **Estado neurológico:** ${neuroMap[patientState.estadoNeurologico] || patientState.estadoNeurologico || '—'}`);
+            lines.push('');
+
+            lines.push('## Avaliação ABCDE');
+            const abcdeItems = [
+                ['viasAereas', 'Vias aéreas pérvias'],
+                ['musculaturaAcessoria', 'Uso de musculatura acessória / desconforto respiratório'],
+                ['estertores', 'Ausculta com estertores crepitantes'],
+                ['peleFria', 'Pele fria/pegajosa, enchimento capilar > 2s'],
+                ['acessosVenosos', 'Dois acessos venosos periféricos obtidos'],
+                ['estaseJugular', 'Estase jugular patológica'],
+                ['edemaMmii', 'Edema de membros inferiores (MMII)']
+            ];
+            abcdeItems.forEach(([key, label]) => {
+                lines.push(`${checkbox(!!checklist[key])} ${label}`);
+            });
+            lines.push('');
+
+            if (determinedProfile) {
+                lines.push('## Perfil Hemodinâmico (Stevenson)');
+                lines.push(`- **Congesto (úmido):** ${estadoCongestao === null ? '—' : (estadoCongestao ? 'Sim' : 'Não')}`);
+                lines.push(`- **Hipoperfundido (frio):** ${estadoPerfusao === null ? '—' : (estadoPerfusao ? 'Sim' : 'Não')}`);
+                lines.push(`- **Perfil determinado:** ${profileMap[determinedProfile] || determinedProfile}`);
+                lines.push('');
+            }
+
+            const acoesUL = document.getElementById('lista-acoes-criticas');
+            const acoesItems = acoesUL ? Array.from(acoesUL.querySelectorAll('li')).map(li => li.innerText.trim().replace(/\s*\n+\s*/g, ' ')) : [];
+            const estrategiaEl = document.getElementById('texto-estrategia-primaria');
+            const estrategia = estrategiaEl ? estrategiaEl.innerText.trim().replace(/\s*\n+\s*/g, ' ') : '';
+            if (acoesItems.length || estrategia) {
+                lines.push('## Plano de Ação Imediato');
+                if (acoesItems.length) {
+                    lines.push('### Ações Críticas');
+                    acoesItems.forEach(t => lines.push(`- ${t}`));
+                    lines.push('');
+                }
+                if (estrategia) {
+                    lines.push('### Estratégia Terapêutica Primária');
+                    lines.push(estrategia);
+                    lines.push('');
+                }
+            }
+
+            const furo = getResultText('resultado-furosemida');
+            const ntg = getResultText('resultado-ntg');
+            const ino = getResultText('resultado-inotropicos');
+            if (furo || ntg || ino) {
+                lines.push('## Terapia');
+                if (furo) {
+                    lines.push('### Diuréticos (Furosemida)');
+                    lines.push(`- Uso crônico de diurético: ${usoCronicoFurosemida ? 'Sim' : 'Não'}`);
+                    const doseOral = document.getElementById('dose-oral')?.value;
+                    if (usoCronicoFurosemida && doseOral) lines.push(`- Dose oral diária: ${doseOral} mg`);
+                    lines.push(`- ${furo}`);
+                    lines.push('');
+                }
+                if (ntg) {
+                    lines.push('### Vasodilatador (Nitroglicerina)');
+                    const ntgDose = document.getElementById('ntg-dose')?.value;
+                    if (ntgDose) lines.push(`- Dose: ${ntgDose} mcg/min`);
+                    lines.push(`- ${ntg}`);
+                    lines.push('');
+                }
+                if (ino) {
+                    lines.push('### Drogas Vasoativas');
+                    const peso = document.getElementById('peso-paciente')?.value;
+                    if (peso) lines.push(`- Peso: ${peso} kg`);
+                    lines.push(`- ${ino}`);
+                    lines.push('');
+                }
+            }
+
+            const gwtg = getResultText('resultado-risco-gwtg');
+            const timi = getResultText('resultado-risco-timi');
+            if (gwtg || timi) {
+                lines.push('## Scores de Risco');
+                if (gwtg) {
+                    lines.push('### GWTG-HF');
+                    const idade = document.getElementById('score-idade')?.value;
+                    const cr = document.getElementById('score-creatinina')?.value;
+                    if (idade) lines.push(`- Idade: ${idade} anos`);
+                    if (patientState.pas) lines.push(`- PAS: ${patientState.pas} mmHg`);
+                    if (patientState.fc) lines.push(`- FC: ${patientState.fc} bpm`);
+                    if (cr) lines.push(`- Creatinina: ${cr} mg/dL`);
+                    lines.push(`- **${gwtg}**`);
+                    lines.push('');
+                }
+                if (timi) {
+                    lines.push('### TIMI Risk Score');
+                    lines.push(`- **${timi}**`);
+                    lines.push('');
+                }
+            }
+
+            if (patientState.destinoFinal) {
+                lines.push('## Destino');
+                lines.push(`- **Recomendação:** ${patientState.destinoFinal}`);
+                lines.push('');
+            }
+
+            if (patientState.destinoFinal === 'UTI') {
+                const items = getChecklistItems('#prescricao-uti');
+                if (items.length) {
+                    lines.push('## Prescrição (UTI)');
+                    items.forEach(it => lines.push(`${checkbox(it.checked)} ${it.text}`));
+                    lines.push('');
+                }
+            } else if (patientState.destinoFinal === 'Enfermaria') {
+                const items = getChecklistItems('#prescricao-enfermaria');
+                if (items.length) {
+                    lines.push('## Prescrição (Enfermaria)');
+                    items.forEach(it => lines.push(`${checkbox(it.checked)} ${it.text}`));
+                    lines.push('');
+                }
+            }
+
+            const altaItems = getChecklistItems('#otimizacao-alta');
+            if (altaItems.some(it => it.checked)) {
+                lines.push('## Checklist de Alta — 4 Pilares (ICFEr)');
+                altaItems.forEach(it => lines.push(`${checkbox(it.checked)} ${it.text}`));
+                lines.push('');
+            }
+
+            const md = lines.join('\n');
+            const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `cardioassist-${fileTimestamp}.md`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
     </script>
 </body>
 </html>
